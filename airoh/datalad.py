@@ -146,7 +146,10 @@ def datalad_get(paths, dataset_root, recursive=False, get_content=True, strict=F
             raise RuntimeError(
                 f"datalad get failed for {preview} ...\n{result.stderr.strip()}"
             )
-        print(f"⚠️  datalad get returned errors (continuing without): {preview} ...{_stderr_tail(result)}")
+        print(
+            f"⚠️  datalad get returned errors (continuing without): "
+            f"{preview} ...{_stderr_tail(result)}"
+        )
 
 
 def update_subdataset(path, dataset_root, strict=False):
@@ -174,7 +177,10 @@ def update_subdataset(path, dataset_root, strict=False):
             raise RuntimeError(
                 f"datalad update --merge failed for {path}\n{result.stderr.strip()}"
             )
-        print(f"⚠️  datalad update --merge returned errors (continuing without): {path}{_stderr_tail(result)}")
+        print(
+            f"⚠️  datalad update --merge returned errors (continuing without): "
+            f"{path}{_stderr_tail(result)}"
+        )
 
 
 def install_subdataset(path, dataset_root, strict=False):
