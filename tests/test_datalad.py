@@ -288,3 +288,22 @@ def test_update_dataset_task_routes_to_update_subdataset(mock_update):
     c = make_context({"cneuromod": {"output_dir": "/data/cneuromod"}})
     update_dataset(c, "cneuromod")
     mock_update.assert_called_once_with("cneuromod", "/data", strict=False)
+
+
+@patch("airoh.datalad._run")
+@patch("airoh.datalad._require_datalad")
+def test_update_subdataset_tolerant_prints_stderr(mock_require, mock_run, tmp_path, capsys):
+    (tmp_path / "sub" / ".git").mkdir(parents=True)
+    mock_run.return_value = completed(1, "line1\nfatal: merge conflict in X")
+    update_subdataset("sub", tmp_path)
+    out = capsys.readouterr().out
+    assert "returned errors" in out and "fatal: merge conflict in X" in out
+
+
+@patch("airoh.datalad._run")
+@patch("airoh.datalad._require_datalad")
+def test_datalad_get_tolerant_prints_stderr(mock_require, mock_run, tmp_path, capsys):
+    (tmp_path / ".git").mkdir()
+    mock_run.return_value = completed(1, "boom: remote refused")
+    datalad_get("a", tmp_path)
+    assert "boom: remote refused" in capsys.readouterr().out

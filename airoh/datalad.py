@@ -107,6 +107,12 @@ def _run(extra_config, args, cwd):
         )
 
 
+def _stderr_tail(result, lines=10):
+    """Last `lines` lines of a failed command's stderr, indented for a warning."""
+    tail = (result.stderr or "").strip().splitlines()[-lines:]
+    return "".join(f"\n    {line}" for line in tail)
+
+
 def datalad_get(paths, dataset_root, recursive=False, get_content=True, strict=False):
     """Run `datalad get` for `paths` (relative to `dataset_root`).
 
@@ -140,7 +146,7 @@ def datalad_get(paths, dataset_root, recursive=False, get_content=True, strict=F
             raise RuntimeError(
                 f"datalad get failed for {preview} ...\n{result.stderr.strip()}"
             )
-        print(f"⚠️  datalad get returned errors (continuing without): {preview} ...")
+        print(f"⚠️  datalad get returned errors (continuing without): {preview} ...{_stderr_tail(result)}")
 
 
 def update_subdataset(path, dataset_root, strict=False):
@@ -168,7 +174,7 @@ def update_subdataset(path, dataset_root, strict=False):
             raise RuntimeError(
                 f"datalad update --merge failed for {path}\n{result.stderr.strip()}"
             )
-        print(f"⚠️  datalad update --merge returned errors (continuing without): {path}")
+        print(f"⚠️  datalad update --merge returned errors (continuing without): {path}{_stderr_tail(result)}")
 
 
 def install_subdataset(path, dataset_root, strict=False):
