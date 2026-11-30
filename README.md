@@ -81,7 +81,7 @@ from airoh.figures import clean_figure, compose_figure, figure_layout
 
 ## Requirements
 
-* Python ≥ 3.8
+* Python ≥ 3.10
 * [`invoke`](https://www.pyinvoke.org/) ≥ 2.0
 * Docker (for container tasks)
 * Apptainer (optional, for `.sif` support)
