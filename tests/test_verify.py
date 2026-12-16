@@ -361,3 +361,10 @@ def test_run_checks_survives_a_broken_check(project, monkeypatch):
     findings = run_checks(CONFIG, root=project)
     assert findings[0].status == SKIP and "boom" in findings[0].message
     assert findings[1].status == PASS
+
+
+def test_doc_paths_ignore_naming_placeholders(project):
+    (project / "CLAUDE.md").write_text(
+        "Add `runs/YYYY-MM-DD-slug.md`, `decisions/NNNN-slug.md`, `rounds/NN-slug/` "
+        "and `data/<name>/`.\n")
+    assert check_doc_paths(make(project)).status == PASS

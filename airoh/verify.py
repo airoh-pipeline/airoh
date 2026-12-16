@@ -392,7 +392,10 @@ def _path_candidates(text):
     candidates = set()
     for token in re.findall(r"`([^`\n]+)`", text):
         token = token.strip().rstrip(",.;:")
-        if not token or any(char in token for char in " \t@{}…") or "://" in token:
+        if not token or any(char in token for char in " \t@{}…<>") or "://" in token:
+            continue
+        # A naming convention, not a file: `runs/YYYY-MM-DD-slug.md`, `NNNN-slug.md`.
+        if re.search(r"YYYY|NNNN|\bNN\b|-N-|_N_", token):
             continue
         if token.startswith(("/", "~", "-")) or ".." in token:
             continue
@@ -729,5 +732,5 @@ def report(findings, strict=False):
     print(f"\n{len(passed)} passed, {len(warned)} warning(s), {len(failed)} failure(s)")
 
     if failed or (strict and warned):
-        raise Exit("❌ verify failed — the docs and the code disagree", code=1)
+        raise Exit("❌ verify failed — see the failures above", code=1)
     print("✅ verify passed")
