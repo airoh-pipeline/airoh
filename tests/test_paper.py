@@ -105,6 +105,12 @@ def test_resolve_url_against_origin(hub, origin, url, expected):
     assert resolve_url(hub, url) == expected
 
 
+def test_resolve_url_against_a_local_origin_falls_back_to_a_working_clone(tmp_path, hub):
+    (tmp_path / "s.handbook").mkdir()
+    sh("git", "remote", "add", "origin", str(tmp_path / "s.paper"), cwd=hub)
+    assert resolve_url(hub, "../s.handbook.git") == str(tmp_path / "s.handbook")
+
+
 def test_resolve_url_without_origin_is_a_path(hub):
     assert resolve_url(hub, "../x.git") == str((hub.parent / "x.git").resolve())
     assert resolve_url(hub, "https://a/b.git") == "https://a/b.git"

@@ -142,12 +142,7 @@ def resolve_url(root, url):
     # the companion must be fetched the way the hub's URL is written.
     origin = git(["config", "--get", "remote.origin.url"], root, check=False)
     if not origin:
-        # A local prototype: the sibling may be a working clone (`x`), not a
-        # bare repository (`x.git`).
-        path = (Path(root) / url).resolve()
-        if not path.exists() and path.suffix == ".git" and path.with_suffix("").exists():
-            path = path.with_suffix("")
-        return str(path)
+        return _local_repository(Path(root) / url)
     base, relative = origin.rstrip("/"), url
     while relative.startswith(("../", "./")):
         if relative.startswith("../"):
@@ -156,7 +151,17 @@ def resolve_url(root, url):
         else:
             relative = relative[2:]
     separator = ":" if re.match(r"^[^/]+@[^/:]+$", base) else "/"
+    if "://" not in base and separator == "/" and not re.match(r"^[^/]+@", base):
+        return _local_repository(Path(base) / relative)  # origin is a local path
     return f"{base}{separator}{relative}"
+
+
+def _local_repository(path):
+    """A local repository path; ``x.git`` falls back to a working clone ``x``."""
+    path = Path(path).resolve()
+    if not path.exists() and path.suffix == ".git" and path.with_suffix("").exists():
+        path = path.with_suffix("")
+    return str(path)
 
 
 # --------------------------------------------------------------------------- #
