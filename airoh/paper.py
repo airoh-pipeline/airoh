@@ -287,13 +287,15 @@ def format_status(status):
     """One line of ``invoke status`` output."""
     if not status["present"]:
         return f"⬜ {status['name']:<16} not fetched ({status['path']})"
-    pin = (status["pinned"] or "unpinned")[:7]
+    pin = status["pinned"][:7] if status["pinned"] else "none   "
     head = (status["head"] or "?")[:7]
     flags = []
     if status["head"] is None:
         flags.append("not a git repository")
     else:
-        if not status["at_pin"]:
+        if not status["pinned"]:
+            flags.append(f"unpinned by design, at {head}")
+        elif not status["at_pin"]:
             flags.append(f"HEAD {head} ≠ pin")
         if status["dirty"]:
             flags.append("uncommitted changes")
@@ -301,7 +303,8 @@ def format_status(status):
             flags.append("HEAD not pushed")
     if status["linked"]:
         flags.append("symlink")
-    icon = "✅" if not flags or flags == ["symlink"] else "⚠️ "
+    benign = ("symlink", "unpinned by design")
+    icon = "✅" if all(flag.startswith(benign) for flag in flags) else "⚠️ "
     return f"{icon} {status['name']:<16} pin {pin}  {'; '.join(flags) or 'at pin, clean'}"
 
 
