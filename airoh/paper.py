@@ -301,11 +301,12 @@ def format_status(status):
             flags.append("uncommitted changes")
         if not status["pushed"]:
             flags.append("HEAD not pushed")
-    if status["linked"]:
-        flags.append("symlink")
-    benign = ("symlink", "unpinned by design")
+    benign = ("unpinned by design",)
     icon = "✅" if all(flag.startswith(benign) for flag in flags) else "⚠️ "
-    return f"{icon} {status['name']:<16} pin {pin}  {'; '.join(flags) or 'at pin, clean'}"
+    text = "; ".join(flags) or "at pin, clean"
+    if status["linked"]:
+        text += " (symlink)"
+    return f"{icon} {status['name']:<16} pin {pin}  {text}"
 
 
 def bump_component(root, invoke_yaml, component):
