@@ -1,13 +1,11 @@
-"""Unit tests for airoh.paper and airoh.binder, on throwaway git repositories."""
+"""Unit tests for airoh.paper, on throwaway git repositories."""
 
-import json
 import subprocess
 import sys
 
 import pytest
 from invoke import Exit
 
-from airoh.binder import data_requirement, runtime_txt
 from airoh.paper import (
     Component,
     bump_component,
@@ -175,12 +173,12 @@ def test_bump_refuses_unpushed_head(tmp_path, hub):
         bump_component(hub, hub / "invoke.yaml", component)
 
 
-def test_status_ignores_repo2data_cache_record(tmp_path, hub):
+def test_status_reports_untracked_work_as_dirty(tmp_path, hub):
     remote, shas = make_remote(tmp_path)
     component = Component("demo", str(remote), shas[-1], "data/demo")
     fetch_component(hub, component)
-    (hub / "data/demo/demo_repo2data_cache_record.json").write_text("{}")
-    assert component_status(hub, component)["dirty"] is False
+    (hub / "data/demo/notes.txt").write_text("unsaved")
+    assert component_status(hub, component)["dirty"] is True
 
 
 def test_remove_clone_refuses_unsaved_work(tmp_path, hub):
@@ -225,20 +223,3 @@ def test_invoke_component_skips_data_repositories(hub, capsys):
 def test_invoke_unfetched_component_points_at_fetch(hub):
     with pytest.raises(Exit, match="invoke fetch"):
         invoke_component(hub, Component("demo", None, None, "data/demo"), ["run"])
-
-
-# --------------------------------------------------------------------------- #
-# Binder
-# --------------------------------------------------------------------------- #
-def test_runtime_txt_from_requires_python(tmp_path):
-    (tmp_path / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.11"\n')
-    assert runtime_txt(tmp_path) == "python-3.11\n"
-
-
-def test_data_requirement_has_one_entry_per_component():
-    entries = data_requirement(CONFIG)
-    assert list(entries) == ["demo", "raw"]
-    assert entries["demo"] == {"src": "https://example.org/demo.git", "dst": "../data",
-                               "projectName": "demo", "dataLayout": "neurolibre",
-                               "commit": "abc1234"}
-    json.dumps(entries)

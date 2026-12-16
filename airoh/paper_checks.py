@@ -2,12 +2,12 @@
 """🔍 The checks a paper hub adds to ``invoke verify``.
 
 A hub reuses the generic checks of :mod:`airoh.verify` (task list, doc paths,
-config keys, tracked sizes, lint) and adds five of its own:
+config keys, tracked sizes, lint) and adds four of its own:
 
 - ``components``    every component is cloned, at its pin and clean, and a
                     component with tasks exposes ``fetch``, ``run``, ``clean``;
-- ``binder``        the ``binder/`` files equal what ``invoke run-binder`` writes;
-- ``neurolibre``    the hub is a valid NeuroLibre preprint by construction;
+- ``article``       the article exists, and every ``data/…`` file it reads is
+                    committed in its component;
 - ``handbook_link`` the handbook's log agrees with the pins;
 - ``privacy``       nothing from the private review repository leaked into a
                     tracked file of the (public) hub.
@@ -18,11 +18,9 @@ config keys, tracked sizes, lint) and adds five of its own:
 
 import csv
 import re
-import subprocess
 from pathlib import Path
 
 from airoh import handbook as hb
-from airoh.binder import stale_binder_files
 from airoh.paper import component_status, git, load_companion, load_components
 from airoh.verify import (
     FAIL,
@@ -42,12 +40,6 @@ from airoh.verify import (
 
 #: Tasks a component must define for the hub to drive it.
 COMPONENT_TASKS = ("fetch", "run", "clean")
-
-#: Files NeuroLibre (and the mystical-article layout) expects at the root.
-NEUROLIBRE_FILES = ("paper.md", "paper.bib", "myst.yml", "_toc.yml")
-
-#: Above this, data/ is heavy for a NeuroLibre build (a warning, not a rule).
-MAX_DATA_BYTES = 5 * 1024 ** 3
 
 #: Feedback quotes shorter than this are too generic to search for.
 MIN_QUOTE_CHARS = 25
@@ -107,75 +99,52 @@ def _component_warnings(project, component):
 
 
 # --------------------------------------------------------------------------- #
-# binder
+# article
 # --------------------------------------------------------------------------- #
-def check_binder(project):
-    """binder/ is exactly what `invoke run-binder` would write now."""
-    try:
-        stale = stale_binder_files(project.root, project.config)
-    except (OSError, ValueError, RuntimeError) as error:
-        return _skip("binder", f"cannot generate binder/: {error}")
-    if stale:
-        return Finding("binder", FAIL, "binder/ is stale — run `invoke run-binder`",
-                       [f"binder/{name} differs from what would be generated"
-                        for name in stale])
-    return _ok("binder", "binder/ matches the registry and the lock file")
+def check_article(project):
+    """The article exists, and every `data/…` file it reads is committed in its component.
 
-
-# --------------------------------------------------------------------------- #
-# neurolibre
-# --------------------------------------------------------------------------- #
-def check_neurolibre(project):
-    """The hub has the layout and URLs a NeuroLibre build needs."""
-    failures = [f"{name} is missing" for name in NEUROLIBRE_FILES
-                if not (project.root / name).is_file()]
-    for component in load_components(project.config):
-        url = component.url or ""
-        if not (url.startswith("https://") and url.endswith(".git")):
-            failures.append(f"{component.name}: url must be https://….git for repo2data "
-                            f"(got `{url}`)")
-    if not _executable_pages(project.root):
-        failures.append("no executable page in content/ (a .ipynb, or a .md with "
-                        "`{code-cell}`)")
-    hard, soft = _data_paths(project)
+    The article is built (by `invoke run`, and by the hub's GitHub Actions
+    workflow) from components that were fetched, never run: a table a
+    component computes but does not commit is absent there.
+    """
+    paper_dir = project.root / project.config.get("paper_dir", "paper")
+    failures = []
+    if not (project.root / "myst.yml").is_file():
+        failures.append("myst.yml is missing")
+    if not _pages(paper_dir):
+        failures.append(f"no page (.md or .ipynb) in {paper_dir.name}/")
+    hard, soft = _data_paths(project, paper_dir)
     failures += hard
-    warnings = soft + _data_size_warning(project)
-    if not load_components(project.config):
-        # repo2data reads the first entry unconditionally (next(iter(...))).
-        warnings.append("no component declared: binder/data_requirement.json is {}, "
-                        "which repo2data cannot read — declare one before submitting")
     if failures:
-        return Finding("neurolibre", FAIL, "not a valid NeuroLibre preprint", failures + warnings)
-    if warnings:
-        return Finding("neurolibre", WARN, "valid layout, with warnings", warnings)
-    return _ok("neurolibre", "layout, URLs and data paths fit NeuroLibre")
+        return Finding("article", FAIL, "the article cannot be built as it stands",
+                       failures + soft)
+    if soft:
+        return Finding("article", WARN, "the article reads data that may be absent", soft)
+    return _ok("article", "every data file the article reads is committed in its component")
 
 
-def _pages(root):
-    return [Path(root) / "paper.md", *sorted((Path(root) / "content").rglob("*.md")),
-            *sorted((Path(root) / "content").rglob("*.ipynb"))]
+def _pages(paper_dir):
+    """The article's sources: pages, and the reader modules next to them."""
+    if not paper_dir.is_dir():
+        return []
+    return sorted(path for pattern in ("*.md", "*.ipynb", "*.py")
+                  for path in paper_dir.rglob(pattern) if path.is_file())
 
 
-def _executable_pages(root):
-    return [page for page in _pages(root) if page.is_file() and (
-        page.suffix == ".ipynb" or "{code-cell}" in page.read_text())]
-
-
-def _data_paths(project):
-    """``data/…`` paths quoted in the article that do not exist: (hard, soft)."""
+def _data_paths(project, paper_dir):
+    """``data/…`` paths quoted in the article that are missing: (hard, soft)."""
     data_dir = project.config.get("data_dir", "data")
     hard, soft = [], []
-    for page in _pages(project.root):
-        if not page.is_file():
-            continue
+    for page in _pages(paper_dir):
         for path in sorted(set(re.findall(rf"\b{data_dir}/[\w./-]+[\w]", page.read_text()))):
             component = path.split("/")[1]
             relative = page.relative_to(project.root)
             if (project.root / path).exists():
                 if not _tracked_in(project.root / data_dir / component, path):
                     soft.append(f"{relative}: {path} exists but is not committed in "
-                                f"{component} — NeuroLibre installs components without "
-                                "running them, so commit this table there")
+                                f"{component} — the published build fetches components "
+                                "without running them, so commit this table there")
                 continue
             if (project.root / data_dir / component).is_dir():
                 hard.append(f"{relative}: {path} does not exist in the fetched component")
@@ -189,19 +158,6 @@ def _tracked_in(component_root, hub_relative_path):
     inside = Path(*Path(hub_relative_path).parts[2:])
     listed = git(["ls-files", "--", str(inside)], component_root, check=False)
     return listed is None or bool(listed)
-
-
-def _data_size_warning(project):
-    data = project.root / project.config.get("data_dir", "data")
-    if not data.is_dir():
-        return []
-    result = subprocess.run(["du", "-sbL", str(data)], capture_output=True, text=True)
-    if result.returncode != 0 or not result.stdout.split():
-        return []
-    size = int(result.stdout.split()[0])
-    if size > MAX_DATA_BYTES:
-        return [f"data/ holds {size / 1024 ** 3:.1f} GB — heavy for a NeuroLibre build"]
-    return []
 
 
 # --------------------------------------------------------------------------- #
@@ -307,8 +263,7 @@ def private_strings(review_root):
 #: Every check of a paper hub, in report order.
 HUB_CHECKS = (
     check_components,
-    check_binder,
-    check_neurolibre,
+    check_article,
     check_handbook_link,
     check_privacy,
     check_task_list,
