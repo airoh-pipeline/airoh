@@ -75,7 +75,7 @@ AIROH_CONFIG_KEYS = {"files", "datasets", "figures", "verify", "manifest_file",
                      "figures_dir", "docker_image", "docker_archive",
                      # a paper hub (airoh.paper) and a handbook (airoh.handbook)
                      "data_dir", "components", "handbook", "review",
-                     "component_runner"}
+                     "component_runner", "paper_dir"}
 
 
 def _ok(check, message):

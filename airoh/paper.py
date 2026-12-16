@@ -18,7 +18,7 @@ The registry is the ``components:`` block of the hub's invoke.yaml::
   ``tasks: false`` marks a plain data repository: cloned, never invoked.
 - The handbook (always present in a paper project) and the review repository
   (optional, private) are cloned the same way, to their own ``path``. They are
-  never exported to NeuroLibre and never invoked.
+  never invoked, and never needed to build the article.
 - A URL starting with ``../`` is resolved against the hub's own ``origin``, the
   way git resolves relative submodule URLs, so a private companion is fetched
   with the same protocol and account as the hub.
@@ -39,10 +39,6 @@ from pathlib import Path
 from typing import Optional
 
 from invoke import Exit
-
-#: Untracked files a component may hold that do not make it "dirty": repo2data
-#: writes its cache record inside the folder it installs.
-STATUS_IGNORED = ("repo2data_cache_record.json",)
 
 _GIT_ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
 
@@ -262,7 +258,7 @@ def component_status(root, component):
     """Where a clone stands against its pin, as a dict.
 
     Keys: ``present``, ``linked``, ``pinned``, ``head``, ``at_pin``, ``dirty``
-    (uncommitted changes, ignoring :data:`STATUS_IGNORED`), ``pushed`` (HEAD
+    (uncommitted changes or untracked files git does not ignore), ``pushed`` (HEAD
     is contained in a remote-tracking branch).
     """
     location = component.location(root)
@@ -277,7 +273,7 @@ def component_status(root, component):
     porcelain = git(["status", "--porcelain"], location).splitlines()
     status["head"] = head
     status["at_pin"] = bool(component.commit) and head.startswith(component.commit)
-    status["dirty"] = any(not line.endswith(STATUS_IGNORED) for line in porcelain)
+    status["dirty"] = bool(porcelain)
     remotes = git(["branch", "-r", "--contains", head], location, check=False)
     status["pushed"] = bool(remotes)
     return status
@@ -313,7 +309,7 @@ def bump_component(root, invoke_yaml, component):
     """Move the pin of ``component`` in ``invoke_yaml`` to its clone's HEAD.
 
     Refuses a dirty clone, or a HEAD that no remote has: a pin must name a
-    commit a collaborator (and NeuroLibre) can fetch. The edit replaces the
+    commit a collaborator (and the hub's CI) can fetch. The edit replaces the
     old commit string in place, so comments and layout of invoke.yaml survive.
     Returns the new commit.
     """
