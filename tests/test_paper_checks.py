@@ -145,3 +145,9 @@ def test_privacy_finds_a_leaked_address_without_printing_it(hub):
     (hub / "paper.md").write_text("This paragraph should cite the original dataset paper.\n")
     finding = check_privacy(Project(settings, hub))
     assert finding.status == FAIL and "R1-001" in finding.details[0]
+
+
+def test_neurolibre_warns_on_an_empty_registry(hub):
+    (hub / "content/figure.md").write_text("```{code-cell} python\nx = 1\n```\n")
+    finding = check_neurolibre(Project({"data_dir": "data"}, hub))
+    assert finding.status == WARN and "repo2data cannot read" in finding.details[0]

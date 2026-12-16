@@ -140,6 +140,10 @@ def check_neurolibre(project):
     hard, soft = _data_paths(project)
     failures += hard
     warnings = soft + _data_size_warning(project)
+    if not load_components(project.config):
+        # repo2data reads the first entry unconditionally (next(iter(...))).
+        warnings.append("no component declared: binder/data_requirement.json is {}, "
+                        "which repo2data cannot read — declare one before submitting")
     if failures:
         return Finding("neurolibre", FAIL, "not a valid NeuroLibre preprint", failures + warnings)
     if warnings:
