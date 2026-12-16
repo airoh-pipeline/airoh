@@ -79,6 +79,24 @@ warns and skips the export rather than failing the run.
 from airoh.figures import clean_figure, compose_figure, figure_layout
 ```
 
+### The paper family
+
+Four templates share this library: `airoh-project` (one analysis), `airoh-paper`
+(the article, as a NeuroLibre preprint, with every component pinned to a commit),
+`airoh-handbook` (decisions and the log of runs) and `airoh-paper-review`
+(private: co-authors, emails, reviewer feedback). `airoh.paper` reads the
+`components:` registry of a hub's invoke.yaml and drives each component
+(clone at pin, its own `fetch`/`run`/`clean`, `status`, `bump`); `airoh.binder`
+generates NeuroLibre's `binder/` files from that registry and `uv.lock`;
+`airoh.paper_checks`, `airoh.handbook` and `airoh.review` hold the checks each
+kind of repository passes to `verify_with`.
+
+```python
+# tasks.py of a hub
+from airoh.paper_checks import HUB_CHECKS
+from airoh.verify import verify_with
+```
+
 ## Requirements
 
 * Python ≥ 3.10

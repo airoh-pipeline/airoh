@@ -72,7 +72,10 @@ _PROVENANCE_NAMES = ("MANIFEST.json", "PROVENANCE.json")
 AIROH_CONFIG_KEYS = {"files", "datasets", "figures", "verify", "manifest_file",
                      "provenance_file", "provenance_hash_max_bytes",
                      "output_data_dir", "source_data_dir", "notebooks_dir",
-                     "figures_dir", "docker_image", "docker_archive"}
+                     "figures_dir", "docker_image", "docker_archive",
+                     # a paper hub (airoh.paper) and a handbook (airoh.handbook)
+                     "data_dir", "components", "handbook", "review",
+                     "component_runner"}
 
 
 def _ok(check, message):
@@ -98,6 +101,10 @@ class Project:
         self.ignore_paths = list(settings.get("ignore_paths") or [])
         self.max_tracked_bytes = settings.get(
             "max_tracked_bytes", DEFAULT_MAX_TRACKED_BYTES)
+        # Folders filled by fetch or run: a documented path missing under one
+        # of them is "not there yet", not a broken doc.
+        self.data_dirs = [self.source_dir, self.output_dir] + [
+            self.root / folder for folder in _clone_dirs(config)]
         self._basenames = None
 
     def basenames(self):
@@ -385,7 +392,10 @@ def _path_candidates(text):
     candidates = set()
     for token in re.findall(r"`([^`\n]+)`", text):
         token = token.strip().rstrip(",.;:")
-        if not token or any(char in token for char in " \t@{}…") or "://" in token:
+        if not token or any(char in token for char in " \t@{}…<>") or "://" in token:
+            continue
+        # A naming convention, not a file: `runs/YYYY-MM-DD-slug.md`, `NNNN-slug.md`.
+        if re.search(r"YYYY|NNNN|\bNN\b|-N-|_N_", token):
             continue
         if token.startswith(("/", "~", "-")) or ".." in token:
             continue
@@ -399,6 +409,16 @@ def _path_candidates(text):
             token = token[2:]
         candidates.add(token.rstrip("/"))
     return sorted(candidates)
+
+
+def _clone_dirs(config):
+    """Folders a paper hub clones into: ``data_dir`` and the companions' paths."""
+    folders = [config["data_dir"]] if config.get("data_dir") else []
+    for key in ("handbook", "review"):
+        entry = config.get(key)
+        if entry:
+            folders.append(dict(entry).get("path", key))
+    return folders
 
 
 def _iterdir(path):
@@ -444,7 +464,7 @@ def _is_soft(project, doc, candidate):
     before the first fetch, say. A missing path *with a directory component* is
     a real failure: it points somewhere specific, and nothing is there.
     """
-    for data_dir in (project.source_dir, project.output_dir):
+    for data_dir in project.data_dirs:
         if candidate.startswith(data_dir.name + "/") or data_dir.name in doc:
             return True
     return "/" not in candidate or "." not in Path(candidate).name
@@ -626,16 +646,21 @@ CHECKS = (
 )
 
 
-def run_checks(config, root=None, skip=()):
-    """Run every check and return the findings, in report order.
+def run_checks(config, root=None, skip=(), checks=None):
+    """Run ``checks`` (default: an analysis project's) and return the findings.
 
     Importable so a project (or a test) can consume the findings directly
-    rather than parsing printed output.
+    rather than parsing printed output. Other kinds of repository supply their
+    own list — a paper hub, a handbook, a review repository — reusing the
+    generic checks above and adding their own: each is a function taking a
+    :class:`Project` and returning a :class:`Finding`, and its name minus the
+    ``check_`` prefix is what ``--skip`` and ``verify.skip_checks`` refer to.
     """
+    checks = CHECKS if checks is None else checks
     project = Project(config, root)
     skip = set(skip) | project.skip_checks
     findings = []
-    for check in CHECKS:
+    for check in checks:
         name = check.__name__.replace("check_", "")
         if name in skip:
             findings.append(_skip(name, "skipped by configuration"))
@@ -680,9 +705,22 @@ def verify(c, skip=None, strict=False):
     inv verify --skip lint --strict
     ```
     """
-    skip_names = [name.strip() for name in (skip or "").split(",") if name.strip()]
-    findings = run_checks(c.config, skip=skip_names)
+    verify_with(c, None, skip=skip, strict=strict)
 
+
+def verify_with(c, checks, skip=None, strict=False):
+    """Run ``checks`` (None: :data:`CHECKS`) on the project in the current directory and report.
+
+    What a paper hub, handbook or review repository calls from its own
+    ``verify`` task, with its own list of checks. ``skip`` is the
+    comma-separated string the command line passes.
+    """
+    skip_names = [name.strip() for name in (skip or "").split(",") if name.strip()]
+    report(run_checks(c.config, skip=skip_names, checks=checks), strict)
+
+
+def report(findings, strict=False):
+    """Print ``findings`` and raise :class:`invoke.Exit` if any FAIL (or WARN, strict)."""
     for finding in findings:
         print(f"{_STATUS_ICON[finding.status]} {finding.check}: {finding.message}")
         for detail in finding.details:
@@ -694,5 +732,5 @@ def verify(c, skip=None, strict=False):
     print(f"\n{len(passed)} passed, {len(warned)} warning(s), {len(failed)} failure(s)")
 
     if failed or (strict and warned):
-        raise Exit("❌ verify failed — the docs and the code disagree", code=1)
+        raise Exit("❌ verify failed — see the failures above", code=1)
     print("✅ verify passed")
