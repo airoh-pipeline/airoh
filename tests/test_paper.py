@@ -8,6 +8,7 @@ from invoke import Exit
 
 from airoh.paper import (
     Component,
+    build_paper,
     bump_component,
     component_status,
     fetch_component,
@@ -223,3 +224,18 @@ def test_invoke_component_skips_data_repositories(hub, capsys):
 def test_invoke_unfetched_component_points_at_fetch(hub):
     with pytest.raises(Exit, match="invoke fetch"):
         invoke_component(hub, Component("demo", None, None, "data/demo"), ["run"])
+
+
+def test_build_paper_is_strict_and_serial():
+    commands = []
+
+    class Context:
+        def run(self, command, env=None):
+            commands.append((command, env))
+
+    build_paper(Context())
+    build_paper(Context(), execute=False)
+    (executed, env), (plain, _) = commands
+    assert "--strict" in executed and "--strict" in plain
+    assert "--execute-parallel 1" in executed and "--execute" not in plain
+    assert env == {"OMP_NUM_THREADS": "1"}

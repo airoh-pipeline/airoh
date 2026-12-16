@@ -363,10 +363,11 @@ def build_paper(c, execute=True):
 
     Executes the pages (``{eval}`` and figures come from committed tables)
     one at a time (``--execute-parallel 1``), each with ``OMP_NUM_THREADS=1``,
-    so a page cannot oversubscribe the machine. A page that fails makes the
-    build exit non-zero, and the task with it.
+    so a page cannot oversubscribe the machine. ``--strict`` makes any build
+    error — a page whose code raises included — exit non-zero, and the task
+    with it: without it, Jupyter Book 2 exits 0 and publishes the traceback.
     """
-    command = "jupyter book build --html"
+    command = "jupyter book build --html --strict"
     if execute:
         command += " --execute --execute-parallel 1"
     c.run(command, env={"OMP_NUM_THREADS": "1"})
