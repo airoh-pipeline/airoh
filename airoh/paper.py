@@ -142,7 +142,12 @@ def resolve_url(root, url):
     # the companion must be fetched the way the hub's URL is written.
     origin = git(["config", "--get", "remote.origin.url"], root, check=False)
     if not origin:
-        return str((Path(root) / url).resolve())
+        # A local prototype: the sibling may be a working clone (`x`), not a
+        # bare repository (`x.git`).
+        path = (Path(root) / url).resolve()
+        if not path.exists() and path.suffix == ".git" and path.with_suffix("").exists():
+            path = path.with_suffix("")
+        return str(path)
     base, relative = origin.rstrip("/"), url
     while relative.startswith(("../", "./")):
         if relative.startswith("../"):
@@ -351,11 +356,14 @@ def remove_clone(root, component):
 def build_paper(c, execute=True):
     """Build the article to ``_build/html`` with Jupyter Book 2 (MyST).
 
-    Executes the pages (``{eval}`` and figures come from committed tables).
-    ``OMP_NUM_THREADS=1`` keeps numeric libraries from oversubscribing the
-    machine when pages execute.
+    Executes the pages (``{eval}`` and figures come from committed tables)
+    one at a time (``--execute-parallel 1``), each with ``OMP_NUM_THREADS=1``,
+    so a page cannot oversubscribe the machine. A page that fails makes the
+    build exit non-zero, and the task with it.
     """
-    command = "jupyter book build --html" + (" --execute" if execute else "")
+    command = "jupyter book build --html"
+    if execute:
+        command += " --execute --execute-parallel 1"
     c.run(command, env={"OMP_NUM_THREADS": "1"})
     print("✅ Article built in _build/html")
 

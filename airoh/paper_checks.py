@@ -165,15 +165,26 @@ def _data_paths(project):
         if not page.is_file():
             continue
         for path in sorted(set(re.findall(rf"\b{data_dir}/[\w./-]+[\w]", page.read_text()))):
-            if (project.root / path).exists():
-                continue
             component = path.split("/")[1]
             relative = page.relative_to(project.root)
+            if (project.root / path).exists():
+                if not _tracked_in(project.root / data_dir / component, path):
+                    soft.append(f"{relative}: {path} exists but is not committed in "
+                                f"{component} — NeuroLibre installs components without "
+                                "running them, so commit this table there")
+                continue
             if (project.root / data_dir / component).is_dir():
                 hard.append(f"{relative}: {path} does not exist in the fetched component")
             else:
                 soft.append(f"{relative}: {path} (component not fetched)")
     return hard, soft
+
+
+def _tracked_in(component_root, hub_relative_path):
+    """Whether git tracks the file in its component (True if undecidable)."""
+    inside = Path(*Path(hub_relative_path).parts[2:])
+    listed = git(["ls-files", "--", str(inside)], component_root, check=False)
+    return listed is None or bool(listed)
 
 
 def _data_size_warning(project):

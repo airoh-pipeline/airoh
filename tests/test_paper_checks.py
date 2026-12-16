@@ -60,6 +60,10 @@ def test_neurolibre_fails_on_missing_path_in_fetched_component(hub):
     assert finding.status == FAIL and "does not exist" in finding.details[0]
     (hub / "data/demo/output_data").mkdir()
     (hub / "data/demo/output_data/table.csv").write_text("a\n")
+    sh("git", "init", "-q", cwd=hub / "data/demo")
+    finding = check_neurolibre(Project(config("https://x.org/demo.git", "abc"), hub))
+    assert finding.status == WARN and "not committed" in finding.details[0]
+    sh("git", "add", ".", cwd=hub / "data/demo")
     assert check_neurolibre(Project(config("https://x.org/demo.git", "abc"), hub)).status == PASS
 
 
