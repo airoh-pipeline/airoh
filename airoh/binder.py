@@ -15,11 +15,13 @@ them, and the hub's ``verify`` fails when they differ from what would be
 generated now.
 
 repo2data cannot check out a pinned commit today: it installs the default
-branch. Each entry still carries ``commit``. Today's repo2data ignores the key,
-but its cache is keyed on the whole entry, so a bump invalidates it and the
-next build re-installs; and it is the key an upstream change will honour.
-Until then the pin is enforced locally (``invoke fetch``) and attested by
-``invoke status``.
+branch. Each entry still carries ``commit``, the key a proposed upstream change
+honours. Today's repo2data ignores it, and a changed entry on an existing
+install does not re-install: ``datalad install`` either refuses the non-empty
+folder or does nothing while the cache record claims the new entry (tested
+2026-12-16 on repo2data b47b92c). Until the change lands, the pin is enforced
+locally (``invoke fetch``) and attested by ``invoke status`` and the
+article's provenance page, which shows the commit actually installed.
 """
 
 import json
