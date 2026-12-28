@@ -62,6 +62,45 @@ from airoh.verify import verify            # noqa: F401  (exposes `invoke verify
 from airoh.provenance import record_run, record_sources
 ```
 
+### Results as datasets of their own
+
+When what a project computes is too large for git (recordings, videos, model
+outputs), `airoh.datalad` keeps it in a datalad dataset per result set,
+registered as a subdataset of the project. The project then names the exact
+commit of every result and carries none of the data, and it does not have to be
+a datalad dataset itself: plain git is enough.
+
+```yaml
+# invoke.yaml
+output_datasets:
+  pilot02:
+    path: output_data/pilot02
+    cfg_proc: text2git                    # optional: text files in git, the rest annexed
+    sibling:
+      name: elm
+      url: ssh://elm/data/store/pilot02   # or ria+ssh://elm/data/ria for a RIA store
+```
+
+```python
+# tasks.py
+from airoh.datalad import (  # noqa: F401
+    create_output_dataset, get_output_dataset, push_output_dataset, save_output_dataset)
+```
+
+```bash
+invoke create-output-dataset --name pilot02   # dataset, registration, sibling; safe to repeat
+invoke save-output-dataset --name pilot02 -m "Clips of sub-01"
+invoke push-output-dataset --name pilot02     # publishes the data to the sibling
+invoke get-output-dataset --name pilot02 --content   # in a fresh clone of the project
+```
+
+`create` and `save` commit in the project (the registration, then the dataset's
+new commit, and nothing else that happens to be staged); only `push` sends
+anything anywhere, and it never pushes the project itself. `invoke verify`
+warns about a dataset with unsaved changes, a commit the project does not
+record, or a commit or file that is not on the sibling. Encrypted siblings are
+not supported yet.
+
 ### The Inkscape montage pattern
 
 `airoh.figures` solves a problem every multi-panel-figure pipeline has: the

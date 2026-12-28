@@ -342,7 +342,7 @@ def test_run_checks_reports_every_check(project):
     findings = run_checks(CONFIG, root=project)
     assert {f.check for f in findings} == {
         "content_md", "task_list", "dependencies", "doc_paths", "config_keys",
-        "tracked_size", "provenance", "lint"}
+        "tracked_size", "provenance", "output_datasets", "lint"}
 
 
 def test_run_checks_honours_skip(project):

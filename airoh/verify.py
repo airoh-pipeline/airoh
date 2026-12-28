@@ -27,6 +27,10 @@ Checks are configured under an optional ``verify:`` block in invoke.yaml::
       ignore_paths: [output_data/figures/*.png]
       max_tracked_bytes: 10000000
 
+A project that declares ``output_datasets:`` (see :mod:`airoh.datalad`) gets one
+more check: a dataset with unsaved changes, a commit the project does not
+record, or a recorded commit or file that is not on its sibling, is a WARN.
+
 This complements the ``/verify`` skill, which runs these checks first and then
 reads the prose for claims about behaviour that no regex can evaluate.
 """
@@ -69,7 +73,7 @@ _PROVENANCE_NAMES = ("MANIFEST.json", "PROVENANCE.json")
 
 # Keys airoh's own tasks read straight from the config, so a project's tasks.py
 # never mentions them and they must not be reported as unused.
-AIROH_CONFIG_KEYS = {"files", "datasets", "figures", "verify", "manifest_file",
+AIROH_CONFIG_KEYS = {"files", "datasets", "output_datasets", "figures", "verify", "manifest_file",
                      "provenance_file", "provenance_hash_max_bytes",
                      "output_data_dir", "source_data_dir", "notebooks_dir",
                      "figures_dir", "docker_image", "docker_archive",
@@ -609,6 +613,35 @@ def _newest_mtime(data_dir, exclude):
     return newest
 
 
+def check_output_datasets(project):
+    """Every declared output dataset is saved, recorded by the project and pushed."""
+    from airoh.datalad import _output_dataset_entry, output_dataset_status
+
+    names = list(project.config.get("output_datasets") or {})
+    if not names:
+        return _skip("output_datasets", "no output dataset declared")
+    details, installed = [], 0
+    for name in names:
+        try:
+            entry = _output_dataset_entry(project.config, name)
+        except ValueError as error:
+            return Finding("output_datasets", FAIL, "an output dataset is badly declared",
+                           [str(error)])
+        problems = output_dataset_status(project.root, entry)
+        if problems is None:
+            continue
+        installed += 1
+        details += problems
+    if details:
+        return Finding("output_datasets", WARN,
+                       "output datasets hold unsaved or unpushed work", details)
+    if not installed:
+        return _skip("output_datasets",
+                     f"none of {len(names)} output dataset(s) is installed here")
+    return _ok("output_datasets",
+               f"{installed} output dataset(s) saved and on their sibling")
+
+
 def check_lint(project):
     """The project's configured linter passes."""
     pyproject = project.read("pyproject.toml") or ""
@@ -642,6 +675,7 @@ CHECKS = (
     check_config_keys,
     check_tracked_size,
     check_provenance,
+    check_output_datasets,
     check_lint,
 )
 
