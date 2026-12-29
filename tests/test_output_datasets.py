@@ -210,6 +210,24 @@ def test_save_before_create_raises(project):
 
 
 @needs_datalad
+def test_save_only_the_given_paths(project):
+    c = context({"output_datasets": {"exp": "output_data/exp"}})
+    create_output_dataset(c, "exp")
+    dataset = project / "output_data" / "exp"
+    for subject in ("sub-01", "sub-03"):
+        (dataset / subject).mkdir()
+        (dataset / subject / "clip.bk2").write_text(subject)
+    save_output_dataset(c, "exp", message="Clips of sub-01", path=["sub-01"])
+    tracked = git(["ls-tree", "-r", "--name-only", "HEAD"], dataset).splitlines()
+    assert "sub-01/clip.bk2" in tracked and "sub-03/clip.bk2" not in tracked
+    assert git(["status", "--porcelain"], dataset) == "?? sub-03/"
+    assert git(["ls-tree", "HEAD", "output_data/exp"], project).split()[2] == git(
+        ["rev-parse", "HEAD"], dataset)
+    save_output_dataset(c, "exp", message="The rest", path=[])  # what the command line gives
+    assert git(["status", "--porcelain"], dataset) == ""
+
+
+@needs_datalad
 def test_dataset_without_remote(project):
     c = context({"output_datasets": {"exp": {"path": "output_data/exp",
                                              "cfg_proc": "text2git"}}})

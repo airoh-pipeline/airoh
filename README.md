@@ -102,7 +102,7 @@ from airoh.datalad import (  # noqa: F401
 ```bash
 export LAB_STORE=ssh://myserver/data/store ARCHIVE_HOST=myarchive
 invoke create-output-dataset --name pilot02   # dataset, registration, remotes; safe to repeat
-invoke save-output-dataset --name pilot02 -m "Clips of sub-01"
+invoke save-output-dataset --name pilot02 -m "Clips of sub-01"   # --path sub-01: that folder only
 invoke push-output-dataset --name pilot02     # publishes the data, to every remote
 invoke push-output-dataset --name pilot02 --remote elm
 invoke get-output-dataset --name pilot02 --content   # in a fresh clone of the project

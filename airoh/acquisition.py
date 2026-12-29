@@ -76,7 +76,8 @@ def download_data(c, name):
     req = Request(
         url,
         headers={
-            "User-Agent": "Mozilla/5.0",
+            # Not a browser's name: figshare answers 403 to "Mozilla/5.0".
+            "User-Agent": "airoh",
             "Accept": "*/*",
         },
     )
