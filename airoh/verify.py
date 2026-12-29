@@ -156,8 +156,8 @@ def task_names(tasks_file):
 
     Parsed from the source rather than by importing it: verify must work on a
     project whose tasks.py imports something unavailable. Only tasks defined in
-    the file are seen — namespaced tasks pulled in from airoh are not, and the
-    README is not expected to list them.
+    the file are seen; the ones it imports from airoh are read by
+    :func:`imported_airoh_names`.
     """
     try:
         tree = ast.parse(Path(tasks_file).read_text())
@@ -173,6 +173,26 @@ def task_names(tasks_file):
                 names.append(node.name.replace("_", "-"))
                 break
     return sorted(set(names))
+
+
+def imported_airoh_names(tasks_file):
+    """Names ``tasks.py`` imports at its top level from an airoh module, hyphenated.
+
+    ``from airoh.datalad import create_output_dataset`` exposes the task to
+    ``invoke`` as if the project had defined it, so the docs may name it. They
+    do not have to: a plain helper is imported in the same way, and the source
+    alone does not tell the two apart. An import inside a function exposes
+    nothing and is not read.
+    """
+    try:
+        tree = ast.parse(Path(tasks_file).read_text())
+    except (OSError, SyntaxError):
+        return set()
+    return {alias.name.replace("_", "-")
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom) and node.level == 0
+            and (node.module or "").split(".")[0] == "airoh"
+            for alias in node.names}
 
 
 def config_keys_used(tasks_file):
@@ -248,7 +268,10 @@ def _git_tracked_files(root):
 # Checks
 # --------------------------------------------------------------------------- #
 def check_task_list(project):
-    """Every task defined in tasks.py is documented, and vice versa."""
+    """Every task defined in tasks.py is documented, and vice versa.
+
+    A task imported from airoh may be documented, and need not be.
+    """
     defined = task_names(project.tasks_file)
     if defined is None:
         return _skip("task_list", "no readable tasks.py")
@@ -266,7 +289,7 @@ def check_task_list(project):
     # Naming a task anywhere (a README table row) documents it; only an
     # explicit `invoke foo` claims that a task by that name exists.
     undocumented = sorted(set(defined) - invoked - mentioned)
-    phantom = sorted(invoked - set(defined))
+    phantom = sorted(invoked - set(defined) - imported_airoh_names(project.tasks_file))
     details = ([f"defined but not documented: {name}" for name in undocumented]
                + [f"documented but not defined: {name}" for name in phantom])
     if details:

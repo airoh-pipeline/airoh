@@ -641,18 +641,20 @@ def make_output_dataset(root, entry):
     _record_public_url(root, entry)
 
 
-def save_output_dataset_at(root, entry, message):
+def save_output_dataset_at(root, entry, message, paths=None):
     """`datalad save` inside the dataset, then record its new commit in the project.
 
-    The project's commit touches the subdataset's entry only. Returns the
-    dataset's commit.
+    With `paths` (relative to the dataset), only those are saved: another
+    process may still be writing elsewhere in the dataset. The project's commit
+    touches the subdataset's entry only. Returns the dataset's commit.
     """
     root = Path(root)
     dataset = root / entry["path"]
     if not (dataset / ".git").exists():
         raise RuntimeError(
             f"{entry['path']} is not created yet: run create-output-dataset first.")
-    _datalad(["save", "-m", message], dataset)
+    _datalad(["save", "-d", ".", "-m", message] + [str(path) for path in paths or []],
+             dataset)
     head = _git(["rev-parse", "HEAD"], dataset).stdout.strip()
     _commit_paths(root, [entry["path"]], f"{entry['path']}: {message}")
     return head
@@ -790,21 +792,25 @@ def create_output_dataset(c, name):
 @task(help={
     "name": "Name of the dataset, as declared under 'output_datasets' in invoke.yaml.",
     "message": "Commit message.",
-})
-def save_output_dataset(c, name, message="Save outputs"):
+    "path": "Save only this path of the dataset, relative to it (repeatable; default: all).",
+}, iterable=["path"])
+def save_output_dataset(c, name, message="Save outputs", path=None):
     """💾 Save an output dataset, and record its new commit in the project.
 
     `datalad save` in the dataset, then one commit in the project that moves
-    the subdataset's entry and touches nothing else. Pushes nothing.
+    the subdataset's entry and touches nothing else. With `--path`, the rest
+    of the dataset is left unsaved, for example the files another process is
+    still writing. Pushes nothing.
 
     Examples
     --------
     ```bash
     inv save-output-dataset --name pilot02 -m "Clips of sub-01"
+    inv save-output-dataset --name pilot02 -m "Clips of sub-01" --path sub-01
     ```
     """
     entry = _output_dataset_entry(c.config, name)
-    head = save_output_dataset_at(Path.cwd(), entry, message)
+    head = save_output_dataset_at(Path.cwd(), entry, message, paths=path)
     print(f"✅ Saved {name} at {head[:7]}.")
 
 

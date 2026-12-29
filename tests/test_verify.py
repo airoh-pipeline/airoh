@@ -116,6 +116,27 @@ def test_task_list_accepts_a_table_row(project):
     assert check_task_list(make(project)).status == PASS
 
 
+def test_task_list_accepts_a_documented_task_imported_from_airoh(project):
+    """An imported task may be documented, and need not be."""
+    (project / "tasks.py").write_text(
+        "from airoh.datalad import create_output_dataset, get_output_dataset\n" + TASKS_PY)
+    readme = project / "README.md"
+    readme.write_text(readme.read_text() + "Once: `invoke create-output-dataset`.\n")
+    assert check_task_list(make(project)).status == PASS
+
+
+@pytest.mark.parametrize("source", [
+    "from elsewhere.datalad import create_output_dataset\n" + TASKS_PY,
+    TASKS_PY + "    from airoh.datalad import create_output_dataset\n",
+])
+def test_task_list_ignores_imports_that_expose_no_airoh_task(project, source):
+    (project / "tasks.py").write_text(source)
+    readme = project / "README.md"
+    readme.write_text(readme.read_text() + "Once: `invoke create-output-dataset`.\n")
+    assert check_task_list(make(project)).details == [
+        "documented but not defined: create-output-dataset"]
+
+
 def test_task_list_still_flags_a_phantom_invocation(project):
     """Mentioning a name is documentation; `invoke <name>` is a claim it exists."""
     (project / "README.md").write_text(
