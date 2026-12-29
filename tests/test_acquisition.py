@@ -58,6 +58,15 @@ def test_download_data_happy_path(tmp_path):
     assert not out.with_suffix(out.suffix + ".part").exists()
 
 
+def test_download_data_does_not_pose_as_a_browser(tmp_path):
+    """Figshare answers 403 to a "Mozilla/5.0" user agent."""
+    c = make_context({"data": {"url": "http://example.com/file",
+                               "output_file": str(tmp_path / "out.bin")}})
+    with patch("airoh.acquisition.urlopen", return_value=mock_response([b"x"])) as mock_open:
+        download_data(c, "data")
+    assert mock_open.call_args.args[0].get_header("User-agent") == "airoh"
+
+
 def test_download_data_zero_bytes(tmp_path):
     out = tmp_path / "out.bin"
     c = make_context({"data": {"url": "http://example.com/file", "output_file": str(out)}})
