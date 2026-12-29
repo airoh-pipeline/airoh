@@ -1,6 +1,8 @@
 # src/airoh/utils.py
 import os
+import shlex
 import shutil
+import sys
 from pathlib import Path
 
 from invoke import task
@@ -45,7 +47,7 @@ def setup_env_python(c, reqs="requirements.txt"):
         raise FileNotFoundError(f"⚠️ Requirements file not found: {reqs}")
 
     print(f"🐍 Installing Python requirements from {reqs}...")
-    c.run(f"pip install -r {reqs}")
+    c.run(f"{shlex.quote(sys.executable)} -m pip install -r {reqs}")
 
 @task
 def install_local(c, path):
@@ -76,7 +78,7 @@ def install_local(c, path):
         raise FileNotFoundError(f"❌ Package path not found: {path}")
 
     print(f"🔧 Installing package from {path} in editable mode...")
-    c.run(f"pip install -e {path}")
+    c.run(f"{shlex.quote(sys.executable)} -m pip install -e {path}")
     print("✅ Editable install complete.")
 
 @task

@@ -177,7 +177,7 @@ def _load_panel_sizes():
         try:
             _PANEL_SIZES_CACHE = json.loads(path.read_text())
         except (OSError, ValueError):
-            print(f"⚠️  no panel sizes at {path} — run `invoke figure-layout` "
+            print(f"⚠️  no panel sizes at {path} — run `invoke run-figure-layout` "
                   "to size panels from the montage; using default figure sizes.")
             _PANEL_SIZES_CACHE = {}
     return _PANEL_SIZES_CACHE
