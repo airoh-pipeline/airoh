@@ -72,14 +72,26 @@ a datalad dataset itself: plain git is enough.
 
 ```yaml
 # invoke.yaml
+remotes:                                  # declared once
+  elm:
+    url: ${LAB_STORE}/{name}              # a plain repository per dataset
+  archive:
+    url: ria+ssh://${ARCHIVE_HOST}/data/ria   # one RIA store for every dataset
+
 output_datasets:
   pilot02:
     path: output_data/pilot02
     cfg_proc: text2git                    # optional: text files in git, the rest annexed
-    sibling:
-      name: elm
-      url: ssh://elm/data/store/pilot02   # or ria+ssh://elm/data/ria for a RIA store
+    remotes: [elm, archive]               # the ones this dataset uses
 ```
+
+In a url, `{name}` is the dataset's name and `${VAR}` is read from the
+environment at the moment a task needs the address. A host, a path or a user
+name you would rather not publish then stays out of `invoke.yaml`, and airoh
+never writes it to `.gitmodules` or to a commit: it lives only in the local
+configuration of your clone. Keys and ssh options belong in `~/.ssh/config`,
+never in a url. A url written in full is recorded in `.gitmodules`, so that a
+fresh clone finds the dataset by itself.
 
 ```python
 # tasks.py
@@ -88,18 +100,21 @@ from airoh.datalad import (  # noqa: F401
 ```
 
 ```bash
-invoke create-output-dataset --name pilot02   # dataset, registration, sibling; safe to repeat
+export LAB_STORE=ssh://myserver/data/store ARCHIVE_HOST=myarchive
+invoke create-output-dataset --name pilot02   # dataset, registration, remotes; safe to repeat
 invoke save-output-dataset --name pilot02 -m "Clips of sub-01"
-invoke push-output-dataset --name pilot02     # publishes the data to the sibling
+invoke push-output-dataset --name pilot02     # publishes the data, to every remote
+invoke push-output-dataset --name pilot02 --remote elm
 invoke get-output-dataset --name pilot02 --content   # in a fresh clone of the project
 ```
 
 `create` and `save` commit in the project (the registration, then the dataset's
 new commit, and nothing else that happens to be staged); only `push` sends
-anything anywhere, and it never pushes the project itself. `invoke verify`
+anything anywhere, and it never pushes the project itself. `get` tries the
+remotes in order and skips one whose variables are not set. `invoke verify`
 warns about a dataset with unsaved changes, a commit the project does not
-record, or a commit or file that is not on the sibling. Encrypted siblings are
-not supported yet.
+record, or a commit or file that is not on one of its remotes; it needs neither
+the network nor the variables. Encrypted remotes are not supported yet.
 
 ### The Inkscape montage pattern
 

@@ -12,9 +12,11 @@ from airoh.datalad import (
     _output_dataset_entry,
     create_output_dataset,
     get_output_dataset,
+    make_output_dataset,
     output_dataset_path,
     output_dataset_status,
     push_output_dataset,
+    resolve_url,
     save_output_dataset,
 )
 from airoh.verify import PASS, SKIP, WARN, Project, check_output_datasets
@@ -30,12 +32,12 @@ def git(args, cwd):
 
 
 def context(config):
-    return Context(config=Config(overrides={"output_datasets": config}))
+    return Context(config=Config(overrides=config))
 
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """A plain git project, and the config of one output dataset with a sibling on disk."""
+    """A plain git project, the current directory of the test."""
     for key, value in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@example.org"),
                        ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@example.org")):
         monkeypatch.setenv(key, value)
@@ -50,14 +52,35 @@ def project(tmp_path, monkeypatch):
     return root
 
 
-def plain(tmp_path):
-    return {"exp": {"path": "output_data/exp",
-                    "sibling": {"name": "store", "url": str(tmp_path / "sibling")}}}
+def declare(**remotes):
+    """One output dataset `exp` that uses every remote given, as `name=url`."""
+    return {"remotes": {name: {"url": url} for name, url in remotes.items()},
+            "output_datasets": {"exp": {"path": "output_data/exp",
+                                        "remotes": list(remotes)}}}
 
 
-def ria(tmp_path):
-    return {"exp": {"path": "output_data/exp",
-                    "sibling": {"name": "store", "url": f"ria+file://{tmp_path / 'ria'}"}}}
+def plain(tmp_path, monkeypatch):
+    return declare(store=str(tmp_path / "siblings" / "{name}"))
+
+
+def ria(tmp_path, monkeypatch):
+    return declare(store=f"ria+file://{tmp_path / 'ria'}")
+
+
+def from_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIROH_TEST_STORE", str(tmp_path / "private"))
+    return declare(store="${AIROH_TEST_STORE}/{name}")
+
+
+def ria_from_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIROH_TEST_STORE", str(tmp_path / "private"))
+    return declare(store="ria+file://${AIROH_TEST_STORE}")
+
+
+def two_remotes(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIROH_TEST_STORE", str(tmp_path / "private"))
+    return declare(store="${AIROH_TEST_STORE}/{name}",
+                   archive=f"ria+file://{tmp_path / 'ria'}")
 
 
 # ---- the entry ---------------------------------------------------------------
@@ -72,34 +95,57 @@ def test_entry_requires_path():
         _output_dataset_entry({"output_datasets": {"exp": {"sibling": {}}}}, "exp")
 
 
-def test_entry_sibling_needs_name_and_url():
-    config = {"output_datasets": {"exp": {"path": "o/exp", "sibling": {"name": "elm"}}}}
-    with pytest.raises(ValueError, match="'name' and 'url'"):
+def test_entry_remote_must_be_declared():
+    config = {"output_datasets": {"exp": {"path": "o/exp", "remotes": ["elm"]}}}
+    with pytest.raises(ValueError, match="must be declared under 'remotes'"):
         _output_dataset_entry(config, "exp")
 
 
 def test_entry_accepts_plain_path():
     entry = _output_dataset_entry({"output_datasets": {"exp": "o/exp"}}, "exp")
-    assert entry == {"path": "o/exp", "cfg_proc": None, "sibling": None, "url": None}
+    assert entry == {"name": "exp", "path": "o/exp", "cfg_proc": None, "remotes": []}
+
+
+def test_entry_puts_the_dataset_name_in_the_url_and_leaves_variables():
+    entry = _output_dataset_entry(declare(elm="${STORE}/{name}"), "exp")
+    assert entry["remotes"] == [{"name": "elm", "url": "${STORE}/exp"}]
+
+
+def test_resolve_url_reads_the_environment():
+    remote = {"name": "elm", "url": "ssh://${HOST}${ROOT}/exp"}
+    assert resolve_url(remote, {"HOST": "h", "ROOT": "/data"}) == "ssh://h/data/exp"
+
+
+def test_resolve_url_names_the_missing_variables():
+    remote = {"name": "elm", "url": "ssh://${HOST}${ROOT}/exp"}
+    with pytest.raises(ValueError, match="'elm' needs the environment variable.* ROOT"):
+        resolve_url(remote, {"HOST": "h"})
 
 
 def test_output_dataset_path():
-    assert str(output_dataset_path(context({"exp": "o/exp"}), "exp")) == "o/exp"
+    c = context({"output_datasets": {"exp": "o/exp"}})
+    assert str(output_dataset_path(c, "exp")) == "o/exp"
 
 
 # ---- the life of a dataset ----------------------------------------------------
 
 @needs_datalad
-@pytest.mark.parametrize("config", [plain, ria])
+@pytest.mark.parametrize(
+    "config", [plain, ria, from_environment, ria_from_environment, two_remotes])
 def test_create_save_push_restore(project, tmp_path, monkeypatch, config):
-    declared = config(tmp_path)
+    declared = config(tmp_path, monkeypatch)
+    names = declared["output_datasets"]["exp"]["remotes"]
     c = context(declared)
     entry = _output_dataset_entry(c.config, "exp")
     dataset = project / "output_data" / "exp"
 
     create_output_dataset(c, "exp")
     assert (dataset / ".datalad").is_dir()
-    assert "store" in git(["remote"], dataset).split()
+    assert set(names) <= set(git(["remote"], dataset).split())
+    # an address read from the environment is never written in the project
+    private = str(tmp_path / "private")
+    assert private not in (project / ".gitmodules").read_text()
+    assert private not in git(["log", "-p", "--all"], project)
     assert git(["status", "--porcelain"], project) == ""          # registration committed
     commits = git(["rev-list", "--count", "HEAD"], project)
     create_output_dataset(c, "exp")                                # repeatable
@@ -118,16 +164,22 @@ def test_create_save_push_restore(project, tmp_path, monkeypatch, config):
         ["rev-parse", "HEAD"], dataset)
     assert git(["status", "--porcelain"], project) == "A  other.txt"
 
+    short = git(["rev-parse", "--short=7", "HEAD"], dataset)
     assert output_dataset_status(project, entry) == [
-        f"{git(['rev-parse', '--short=7', 'HEAD'], dataset)} of output_data/exp is not on "
-        "'store': run push-output-dataset"]
-    finding = check_output_datasets(Project({"output_datasets": declared}, project))
-    assert finding.status == WARN
+        f"{short} of output_data/exp is not on '{name}': run push-output-dataset"
+        for name in names]
+    assert check_output_datasets(Project(declared, project)).status == WARN
 
+    push_output_dataset(c, "exp", remote=names[0])
+    assert len(output_dataset_status(project, entry)) == len(names) - 1
     push_output_dataset(c, "exp")
     assert output_dataset_status(project, entry) == []
-    finding = check_output_datasets(Project({"output_datasets": declared}, project))
-    assert finding.status == PASS
+    # the verify check needs no environment variable
+    monkeypatch.setattr(datalad_module, "resolve_url", None)
+    assert check_output_datasets(Project(declared, project)).status == PASS
+    monkeypatch.undo()
+    monkeypatch.chdir(project)
+    declared = config(tmp_path, monkeypatch)
 
     # a commit in the dataset that the project does not record
     (dataset / "clip2.bk2").write_bytes(b"x" * 100)
@@ -141,31 +193,63 @@ def test_create_save_push_restore(project, tmp_path, monkeypatch, config):
     # a fresh clone of the project gets the dataset back from the sibling
     clone = tmp_path / "clone"
     git(["clone", "-q", str(project), str(clone)], tmp_path)
-    assert check_output_datasets(
-        Project({"output_datasets": declared}, clone)).status == SKIP
+    assert check_output_datasets(Project(declared, clone)).status == SKIP
     monkeypatch.chdir(clone)
     get_output_dataset(c, "exp", content=True, strict=True)
     restored = clone / "output_data" / "exp"
     assert (restored / "clip.bk2").read_bytes() == bytes(range(256)) * 8
     assert git(["rev-parse", "HEAD"], restored) == git(["rev-parse", "HEAD"], dataset)
+    # the clone has the declared remotes and nothing left to save or push
+    assert output_dataset_status(clone, entry) == []
 
 
 @needs_datalad
 def test_save_before_create_raises(project):
     with pytest.raises(RuntimeError, match="create-output-dataset first"):
-        save_output_dataset(context({"exp": "output_data/exp"}), "exp")
+        save_output_dataset(context({"output_datasets": {"exp": "output_data/exp"}}), "exp")
 
 
 @needs_datalad
-def test_dataset_without_sibling(project):
-    c = context({"exp": {"path": "output_data/exp", "cfg_proc": "text2git"}})
+def test_dataset_without_remote(project):
+    c = context({"output_datasets": {"exp": {"path": "output_data/exp",
+                                             "cfg_proc": "text2git"}}})
     create_output_dataset(c, "exp")
     (project / "output_data" / "exp" / "table.csv").write_text("a,b\n1,2\n")
     save_output_dataset(c, "exp")
     assert output_dataset_status(project, _output_dataset_entry(c.config, "exp")) == []
-    with pytest.raises(ValueError, match="declares no sibling"):
+    with pytest.raises(ValueError, match="declares no remote"):
         push_output_dataset(c, "exp")
 
 
 def test_check_skips_when_nothing_declared(tmp_path):
     assert check_output_datasets(Project({}, tmp_path)).status == SKIP
+
+
+@needs_datalad
+def test_missing_variable_stops_before_anything_is_created(project, monkeypatch):
+    monkeypatch.delenv("AIROH_TEST_STORE", raising=False)
+    config = declare(store="${AIROH_TEST_STORE}/{name}")
+    with pytest.raises(ValueError, match="AIROH_TEST_STORE"):
+        make_output_dataset(project, _output_dataset_entry(config, "exp"))
+    assert not (project / "output_data").exists()
+
+
+@needs_datalad
+def test_restore_without_the_variable_skips_the_remote(
+        project, tmp_path, monkeypatch, capsys):
+    c = context(from_environment(tmp_path, monkeypatch))
+    create_output_dataset(c, "exp")
+    save_output_dataset(c, "exp")
+    push_output_dataset(c, "exp")
+    # Cloned through a bare copy, as from a forge: the `./output_data/exp` that
+    # .gitmodules holds resolves to nothing there.
+    git(["clone", "-q", "--bare", str(project), str(tmp_path / "forge.git")], tmp_path)
+    clone = tmp_path / "clone"
+    git(["clone", "-q", str(tmp_path / "forge.git"), str(clone)], tmp_path)
+    monkeypatch.chdir(clone)
+    monkeypatch.delenv("AIROH_TEST_STORE")
+    get_output_dataset(c, "exp")
+    assert "needs the environment variable(s) AIROH_TEST_STORE" in capsys.readouterr().out
+    assert not (clone / "output_data" / "exp" / ".git").exists()
+    with pytest.raises(RuntimeError, match="could not be installed"):
+        get_output_dataset(c, "exp", strict=True)

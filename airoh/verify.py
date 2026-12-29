@@ -29,7 +29,8 @@ Checks are configured under an optional ``verify:`` block in invoke.yaml::
 
 A project that declares ``output_datasets:`` (see :mod:`airoh.datalad`) gets one
 more check: a dataset with unsaved changes, a commit the project does not
-record, or a recorded commit or file that is not on its sibling, is a WARN.
+record, or a recorded commit or file that is not on one of its remotes, is a
+WARN.
 
 This complements the ``/verify`` skill, which runs these checks first and then
 reads the prose for claims about behaviour that no regex can evaluate.
@@ -73,7 +74,8 @@ _PROVENANCE_NAMES = ("MANIFEST.json", "PROVENANCE.json")
 
 # Keys airoh's own tasks read straight from the config, so a project's tasks.py
 # never mentions them and they must not be reported as unused.
-AIROH_CONFIG_KEYS = {"files", "datasets", "output_datasets", "figures", "verify", "manifest_file",
+AIROH_CONFIG_KEYS = {"files", "datasets", "output_datasets", "remotes", "figures",
+                     "verify", "manifest_file",
                      "provenance_file", "provenance_hash_max_bytes",
                      "output_data_dir", "source_data_dir", "notebooks_dir",
                      "figures_dir", "docker_image", "docker_archive",
@@ -639,7 +641,7 @@ def check_output_datasets(project):
         return _skip("output_datasets",
                      f"none of {len(names)} output dataset(s) is installed here")
     return _ok("output_datasets",
-               f"{installed} output dataset(s) saved and on their sibling")
+               f"{installed} output dataset(s) saved and on their remotes")
 
 
 def check_lint(project):

@@ -11,8 +11,8 @@ work at all.
 
 The second half of the module goes the other way: *output datasets*, the
 results a project produces and keeps as datalad datasets of their own, each a
-subdataset of the project with a sibling to push to (``output_datasets:`` in
-invoke.yaml; see `create_output_dataset`).
+subdataset of the project, pushed to remotes declared once under ``remotes:``
+(``output_datasets:`` in invoke.yaml; see `create_output_dataset`).
 
 Requires the `datalad` CLI. Import succeeds even when it's absent — only
 calling a task raises, so `invoke --list` and non-datalad projects are never
@@ -21,6 +21,7 @@ affected. Install with `pip install airoh[datalad]`.
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -96,8 +97,8 @@ def _is_datalad_dataset(root):
 
 def _run(extra_config, args, cwd):
     cmd = ["datalad"]
-    if extra_config:
-        cmd += ["-c", extra_config]
+    for setting in [extra_config] if isinstance(extra_config, str) else extra_config or []:
+        cmd += ["-c", setting]
     cmd += args
     try:
         return subprocess.run(
@@ -118,17 +119,20 @@ def _stderr_tail(result, lines=10):
     return "".join(f"\n    {line}" for line in tail)
 
 
-def datalad_get(paths, dataset_root, recursive=False, get_content=True, strict=False):
+def datalad_get(paths, dataset_root, recursive=False, get_content=True, strict=False,
+                config=()):
     """Run `datalad get` for `paths` (relative to `dataset_root`).
 
     With `get_content=False` only the subdataset tree (filenames) is
     installed, not the annexed content. On failure it retries once over HTTPS.
     If that also fails: by default (tolerant) it prints a warning and returns
     so the caller can proceed with whatever content is present; with
-    `strict=True` it raises `RuntimeError` instead.
+    `strict=True` it raises `RuntimeError` instead. `config` is a list of
+    `key=value` settings passed to datalad for this call only (`datalad -c`).
     """
     _require_datalad()
     root = Path(dataset_root)
+    config = list(config)
     if not _is_datalad_dataset(root):
         if strict:
             raise RuntimeError(f"{root} is not a Datalad dataset")
@@ -142,9 +146,9 @@ def datalad_get(paths, dataset_root, recursive=False, get_content=True, strict=F
         args.append("-r")
     args += [str(p) for p in paths]
 
-    result = _run(None, args, root)
+    result = _run(config or None, args, root)
     if result.returncode != 0:
-        result = _run(_HTTPS_OVERRIDE, args, root)
+        result = _run(config + [_HTTPS_OVERRIDE] if config else _HTTPS_OVERRIDE, args, root)
     if result.returncode != 0:
         preview = ", ".join(str(p) for p in paths[:2])
         if strict:
@@ -452,20 +456,34 @@ def import_file(c, name):
 # subdatasets: the project then names the exact commit of every result and
 # carries none of the data (YODA). Declared in invoke.yaml::
 #
+#     remotes:
+#       elm:
+#         url: ${LAB_STORE}/{name}        # a plain sibling per dataset
+#       archive:
+#         url: ria+ssh://${ARCHIVE_HOST}/data/ria    # one RIA store for all
+#
 #     output_datasets:
 #       pilot02:
 #         path: output_data/pilot02
-#         cfg_proc: text2git            # optional `datalad create -c`
-#         sibling:
-#           name: elm
-#           url: ssh://elm/data/store/pilot02     # or ria+ssh://elm/data/ria
+#         cfg_proc: text2git              # optional `datalad create -c`
+#         remotes: [elm, archive]
 #
-# A ``ria+`` url makes the sibling in a RIA store (one store for many
-# datasets); any other url or path makes a plain sibling repository.
+# Remotes are declared once and each dataset names the ones it uses. In a
+# url, ``{name}`` is the dataset's name and ``${VAR}`` is read from the
+# environment when a task needs the address: a host, a path or a user name
+# that should not be published stays out of the repository. A ``ria+`` url
+# makes the sibling in a RIA store; any other url or path, a plain repository.
+
+_ENV_VARIABLE = re.compile(r"\$\{(\w+)\}")
 
 
 def _output_dataset_entry(config, name):
-    """Normalize an `output_datasets:` entry to `path`, `cfg_proc`, `sibling`, `url`."""
+    """Normalize an `output_datasets:` entry to `name`, `path`, `cfg_proc`, `remotes`.
+
+    `remotes` is a list of `{name, url}` in declared order, the url as
+    written but for `{name}`: environment variables are resolved later, by
+    `resolve_url`, so that reading the entry never needs them.
+    """
     datasets = config.get("output_datasets") or {}
     if name not in datasets:
         raise ValueError(
@@ -475,15 +493,40 @@ def _output_dataset_entry(config, name):
         entry = {"path": entry}
     if not entry.get("path"):
         raise ValueError(f"❌ Entry for '{name}' must define 'path'.")
-    sibling = entry.get("sibling") or {}
-    if sibling and not (sibling.get("name") and sibling.get("url")):
-        raise ValueError(f"❌ The sibling of '{name}' must define 'name' and 'url'.")
-    return {
-        "path": str(entry["path"]),
-        "cfg_proc": entry.get("cfg_proc"),
-        "sibling": sibling.get("name"),
-        "url": sibling.get("url"),
-    }
+    declared = config.get("remotes") or {}
+    remotes = []
+    for remote in entry.get("remotes") or []:
+        url = (declared.get(remote) or {}).get("url")
+        if not url:
+            raise ValueError(
+                f"❌ Remote '{remote}' of '{name}' must be declared under 'remotes' in "
+                "invoke.yaml, with a 'url'.")
+        remotes.append({"name": remote, "url": str(url).replace("{name}", name)})
+    return {"name": name, "path": str(entry["path"]), "cfg_proc": entry.get("cfg_proc"),
+            "remotes": remotes}
+
+
+def resolve_url(remote, environ=None):
+    """The url of `remote` with every `${VAR}` read from the environment.
+
+    Raises `ValueError` naming the variables that are not set.
+    """
+    environ = os.environ if environ is None else environ
+    missing = sorted({v for v in _ENV_VARIABLE.findall(remote["url"]) if not environ.get(v)})
+    if missing:
+        raise ValueError(
+            f"❌ Remote '{remote['name']}' needs the environment variable(s) "
+            f"{', '.join(missing)}.")
+    return _ENV_VARIABLE.sub(lambda match: environ[match.group(1)], remote["url"])
+
+
+def _is_public(remote):
+    """Whether the url is written in full in invoke.yaml (no environment variable)."""
+    return not _ENV_VARIABLE.search(remote["url"])
+
+
+def _is_ria(remote):
+    return remote["url"].startswith("ria+")
 
 
 def _git(args, cwd):
@@ -498,7 +541,8 @@ def _datalad(args, cwd):
     result = subprocess.run(["datalad"] + args, cwd=str(cwd), stdin=subprocess.DEVNULL,
                             env=_NONINTERACTIVE_ENV)
     if result.returncode != 0:
-        raise RuntimeError(f"datalad {' '.join(args)} failed in {cwd}")
+        # The arguments may hold a resolved address: name the command only.
+        raise RuntimeError(f"datalad {args[0]} failed in {cwd}")
 
 
 def _remotes(dataset):
@@ -522,38 +566,69 @@ def _commit_paths(root, paths, message):
     return True
 
 
-def _record_sibling_url(root, entry):
+def _ensure_remote(dataset, remote, existing=False):
+    """Configure `remote` in `dataset` unless it is there already.
+
+    `existing=False` creates the sibling (a new repository, or a new dataset
+    in the RIA store). `existing=True` is for a restored clone: the sibling
+    already holds the dataset and is only attached.
+    """
+    if remote["name"] in _remotes(dataset):
+        return
+    url = resolve_url(remote)
+    if _is_ria(remote):
+        args = ["create-sibling-ria", "-s", remote["name"]]
+        args += ["--existing", "reconfigure"] if existing else ["--new-store-ok"]
+        _datalad(args + [url], dataset)
+    elif existing:
+        _git(["remote", "add", remote["name"], url], dataset)
+        _git(["fetch", remote["name"]], dataset)
+    else:
+        _datalad(["create-sibling", "-s", remote["name"], url], dataset)
+
+
+def _record_public_url(root, entry):
     """Write where the subdataset can be cloned from into the project's .gitmodules.
 
     `datalad create` records `./<path>`, which only resolves next to the
-    original clone. A plain sibling's url replaces it; a RIA store is recorded
-    as `datalad-url` (`ria+…#<dataset id>`), which `datalad get -n` follows.
+    original clone. The first remote whose url is written in full in
+    invoke.yaml replaces it: a plain sibling as `url`, a RIA store as
+    `datalad-url` (`ria+…#<dataset id>`). A url that reads the environment is
+    never written: `get_output_dataset` resolves it again instead.
     """
     dataset = Path(root) / entry["path"]
     section = f"submodule.{entry['path']}"
-    if entry["url"].startswith("ria+"):
-        dataset_id = _git(["config", "-f", ".datalad/config", "datalad.dataset.id"],
-                          dataset).stdout.strip()
-        key, value = f"{section}.datalad-url", f"{entry['url']}#{dataset_id}"
-    else:
-        key = f"{section}.url"
-        value = _git(["remote", "get-url", entry["sibling"]], dataset).stdout.strip()
-    _git(["config", "-f", ".gitmodules", key, value], root)
+    for remote in entry["remotes"]:
+        if not _is_public(remote):
+            continue
+        if _is_ria(remote):
+            dataset_id = _git(["config", "-f", ".datalad/config", "datalad.dataset.id"],
+                              dataset).stdout.strip()
+            key, value = f"{section}.datalad-url", f"{remote['url']}#{dataset_id}"
+        else:
+            key = f"{section}.url"
+            value = _git(["remote", "get-url", remote["name"]], dataset).stdout.strip()
+        _git(["config", "-f", ".gitmodules", key, value], root)
+        _commit_paths(root, [".gitmodules"],
+                      f"Record the remote {remote['name']} of {entry['path']}")
+        return
 
 
 def make_output_dataset(root, entry):
-    """Create the dataset of `entry` under `root`, register it, create its sibling.
+    """Create the dataset of `entry` under `root`, register it, create its remotes.
 
     Every stage is skipped when already done, so the call can be repeated: the
     dataset (`datalad create`), its registration as a subdataset of the
-    project (a git submodule: the project itself may be plain git), the
-    sibling (`create-sibling`, or `create-sibling-ria` for a `ria+` url), and
-    the sibling's address in `.gitmodules`. The project gets one commit per
-    stage that changed something; nothing is pushed.
+    project (a git submodule: the project itself may be plain git), each
+    remote (`create-sibling`, or `create-sibling-ria` for a `ria+` url), and
+    a public remote's address in `.gitmodules`. The project gets one commit
+    per stage that changed something; nothing is pushed.
     """
     root = Path(root)
     path = entry["path"]
     dataset = root / path
+    for remote in entry["remotes"]:
+        resolve_url(remote)  # a missing variable stops here, before anything is created
     if not (dataset / ".git").exists():
         args = ["create", "-d", "."]
         if entry["cfg_proc"]:
@@ -561,18 +636,9 @@ def make_output_dataset(root, entry):
         _datalad(args + [path], root)
     elif _recorded_commit(root, path) is None:
         _datalad(["save", "-d", ".", "-m", f"Register the output dataset {path}", path], root)
-
-    if not entry["sibling"]:
-        return
-    if entry["sibling"] not in _remotes(dataset):
-        if entry["url"].startswith("ria+"):
-            _datalad(["create-sibling-ria", "-s", entry["sibling"], "--new-store-ok",
-                      entry["url"]], dataset)
-        else:
-            _datalad(["create-sibling", "-s", entry["sibling"], entry["url"]], dataset)
-    _record_sibling_url(root, entry)
-    _commit_paths(root, [".gitmodules"],
-                  f"Record the sibling {entry['sibling']} of {path}")
+    for remote in entry["remotes"]:
+        _ensure_remote(dataset, remote)
+    _record_public_url(root, entry)
 
 
 def save_output_dataset_at(root, entry, message):
@@ -592,14 +658,33 @@ def save_output_dataset_at(root, entry, message):
     return head
 
 
+def _files_missing_on(dataset, remote):
+    """Annexed files present here that `remote` does not hold, or None if unknown.
+
+    A RIA sibling keeps the files in a storage remote the push depends on, and
+    is itself no annex remote: only remotes git-annex knows (a uuid) count.
+    """
+    depends = _git(["config", "--get-all", f"remote.{remote}.datalad-publish-depends"],
+                   dataset).stdout.split()
+    holders = [name for name in [remote] + depends
+               if _git(["config", f"remote.{name}.annex-uuid"], dataset).stdout.strip()]
+    if not holders or not shutil.which("git-annex"):
+        return None
+    args = ["annex", "find", "--in", "here"]
+    for name in holders:
+        args += ["--not", "--in", name]
+    result = _git(args, dataset)
+    return result.stdout.splitlines() if result.returncode == 0 else None
+
+
 def output_dataset_status(root, entry):
     """What is unsaved or unpushed in an output dataset, as a list of sentences.
 
     Empty when the dataset is clean, the project records its HEAD, and that
-    commit and every annexed file present here are on the sibling. Reads the
-    local clone only (the remote-tracking branches and git-annex's location
-    log, both updated by a push): no network. Returns None when the dataset
-    is not installed here.
+    commit and every annexed file present here are on each declared remote.
+    Reads the local clone only (the remote-tracking branches and git-annex's
+    location log, both updated by a push): no network, and no environment
+    variable. Returns None when the dataset is not installed here.
     """
     root = Path(root)
     path = entry["path"]
@@ -617,29 +702,63 @@ def output_dataset_status(root, entry):
     elif recorded != head:
         problems.append(f"the project records {recorded[:7]} for {path}, which is at "
                         f"{head[:7]}: run save-output-dataset")
-    sibling = entry["sibling"]
-    if not sibling:
-        return problems
-    if sibling not in _remotes(dataset):
-        problems.append(f"{path} has no sibling '{sibling}': run create-output-dataset")
-        return problems
     commit = recorded or head
-    branches = _git(["branch", "-r", "--contains", commit], dataset).stdout.split()
-    if not any(branch.startswith(f"{sibling}/") for branch in branches):
-        problems.append(f"{commit[:7]} of {path} is not on '{sibling}': "
-                        "run push-output-dataset")
-    elif shutil.which("git-annex"):
-        # A RIA sibling keeps the files in a storage remote the push depends on.
-        depends = _git(["config", "--get-all", f"remote.{sibling}.datalad-publish-depends"],
-                       dataset).stdout.split()
-        args = ["annex", "find", "--in", "here"]
-        for remote in [sibling] + depends:
-            args += ["--not", "--in", remote]
-        missing = _git(args, dataset).stdout.splitlines()
+    configured = _remotes(dataset)
+    for remote in (r["name"] for r in entry["remotes"]):
+        if remote not in configured:
+            problems.append(f"{path} has no remote '{remote}': run create-output-dataset")
+            continue
+        branches = _git(["branch", "-r", "--contains", commit], dataset).stdout.split()
+        if not any(branch.startswith(f"{remote}/") for branch in branches):
+            problems.append(f"{commit[:7]} of {path} is not on '{remote}': "
+                            "run push-output-dataset")
+            continue
+        missing = _files_missing_on(dataset, remote)
         if missing:
-            problems.append(f"{len(missing)} file(s) of {path} are not on '{sibling}': "
+            problems.append(f"{len(missing)} file(s) of {path} are not on '{remote}': "
                             "run push-output-dataset")
     return problems
+
+
+def restore_output_dataset(root, entry, content=False, strict=False):
+    """Install the dataset of `entry` in a fresh clone of the project, from a remote.
+
+    The declared remotes are tried in order, each resolved from the
+    environment; one whose variables are not set is skipped with a note. The
+    remote that answered takes its declared name in the clone and the others
+    are attached, so the clone can save and push like the original. With no
+    usable remote, `.gitmodules` alone is tried.
+    """
+    root = Path(root)
+    path = entry["path"]
+    dataset = root / path
+    if not (dataset / ".git").exists():
+        for remote in entry["remotes"]:
+            try:
+                url = resolve_url(remote)
+            except ValueError as error:
+                print(f"🫧 {error} Skipping it.")
+                continue
+            source = f"{url}#{{id}}" if _is_ria(remote) else url
+            datalad_get(path, root, get_content=False, config=[
+                f"datalad.get.subdataset-source-candidate-000airoh={source}"])
+            if (dataset / ".git").exists():
+                _git(["remote", "rename", "origin", remote["name"]], dataset)
+                break
+        else:
+            datalad_get(path, root, get_content=False)
+    if not (dataset / ".git").exists():
+        if strict:
+            raise RuntimeError(f"{path} could not be installed from any remote")
+        print(f"⚠️  {path} could not be installed from any remote.")
+        return
+    for remote in entry["remotes"]:
+        try:
+            _ensure_remote(dataset, remote, existing=True)
+        except (ValueError, RuntimeError) as error:
+            print(f"🫧 Remote '{remote['name']}' not attached: {error}")
+    if content:
+        datalad_get(".", dataset, strict=strict)
 
 
 def output_dataset_path(c, name):
@@ -649,13 +768,13 @@ def output_dataset_path(c, name):
 
 @task(help={"name": "Name of the dataset, as declared under 'output_datasets' in invoke.yaml."})
 def create_output_dataset(c, name):
-    """🌱 Create an output dataset, register it in the project, create its sibling.
+    """🌱 Create an output dataset, register it in the project, create its remotes.
 
     Looks up `name` under `output_datasets` in invoke.yaml. Creates a datalad
-    dataset at its `path`, registered as a subdataset of the project, then
-    its `sibling` (`url` starting with `ria+`: a RIA store; otherwise a plain
-    repository over ssh or on disk). Commits the registration in the project.
-    Safe to repeat; pushes nothing.
+    dataset at its `path`, registered as a subdataset of the project, then a
+    sibling on each of its `remotes` (`url` starting with `ria+`: a RIA
+    store; otherwise a plain repository over ssh or on disk). Commits the
+    registration in the project. Safe to repeat; pushes nothing.
 
     Examples
     --------
@@ -689,25 +808,36 @@ def save_output_dataset(c, name, message="Save outputs"):
     print(f"✅ Saved {name} at {head[:7]}.")
 
 
-@task(help={"name": "Name of the dataset, as declared under 'output_datasets' in invoke.yaml."})
-def push_output_dataset(c, name):
-    """📤 Push an output dataset, files included, to its sibling.
+@task(help={
+    "name": "Name of the dataset, as declared under 'output_datasets' in invoke.yaml.",
+    "remote": "Push to this one of its remotes only (default: all of them).",
+})
+def push_output_dataset(c, name, remote=None):
+    """📤 Push an output dataset, files included, to its remotes.
 
-    `datalad push --to <sibling>` in the dataset. This publishes data: check
-    what the dataset holds and where the sibling lives before running it. The
-    project's own commits are not pushed.
+    `datalad push --to <remote>` in the dataset, for each of its declared
+    remotes or the one given. This publishes data: check what the dataset
+    holds and where the remote lives before running it. The project's own
+    commits are not pushed.
 
     Examples
     --------
     ```bash
     inv push-output-dataset --name pilot02
+    inv push-output-dataset --name pilot02 --remote elm
     ```
     """
     entry = _output_dataset_entry(c.config, name)
-    if not entry["sibling"]:
-        raise ValueError(f"❌ Output dataset '{name}' declares no sibling.")
-    _datalad(["push", "--to", entry["sibling"]], Path.cwd() / entry["path"])
-    print(f"✅ Pushed {name} to {entry['sibling']}.")
+    targets = [r["name"] for r in entry["remotes"]]
+    if not targets:
+        raise ValueError(f"❌ Output dataset '{name}' declares no remote.")
+    if remote:
+        if remote not in targets:
+            raise ValueError(f"❌ '{remote}' is not a remote of '{name}'.")
+        targets = [remote]
+    for target in targets:
+        _datalad(["push", "--to", target], Path.cwd() / entry["path"])
+        print(f"✅ Pushed {name} to {target}.")
 
 
 @task(help={
@@ -716,11 +846,12 @@ def push_output_dataset(c, name):
     "strict": "Raise instead of warning if retrieval fails.",
 })
 def get_output_dataset(c, name, content=False, strict=False):
-    """📥 Restore an output dataset in a fresh clone of the project, from its sibling.
+    """📥 Restore an output dataset in a fresh clone of the project, from a remote.
 
     Installs the subdataset at the commit the project records, from the
-    address `create-output-dataset` wrote in `.gitmodules`; with `--content`
-    also retrieves its files.
+    first of its remotes that answers (environment variables in the urls must
+    be set as they were to create it); with `--content` also retrieves its
+    files.
 
     Examples
     --------
@@ -729,6 +860,4 @@ def get_output_dataset(c, name, content=False, strict=False):
     ```
     """
     entry = _output_dataset_entry(c.config, name)
-    datalad_get(entry["path"], Path.cwd(), get_content=False, strict=strict)
-    if content:
-        datalad_get(".", Path.cwd() / entry["path"], strict=strict)
+    restore_output_dataset(Path.cwd(), entry, content=content, strict=strict)
